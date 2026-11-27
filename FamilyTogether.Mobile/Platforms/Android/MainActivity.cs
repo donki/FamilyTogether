@@ -69,20 +69,8 @@ public class MainActivity : MauiAppCompatActivity
         Deliver(intent);
     }
 
-    private static void Deliver(Intent? intent)
-    {
-        try
-        {
-            var data = intent?.Data?.ToString();
-            if (NotificationRules.IsAppLink(data))
-                App.HandleDeepLink(data!);
-        }
-        catch (Exception ex)
-        {
-            // Un enlace mal formado no puede tumbar la app.
-            NativeLog.Warn("No se pudo entregar el enlace a la app.", ex);
-        }
-    }
+    private static void Deliver(Intent? intent) =>
+        NotificationRules.DeliverLink(() => intent?.Data?.ToString(), App.HandleDeepLink);
 
     /// <summary>
     /// Desde Android 15 el sistema dibuja de borde a borde: se separa el contenido del reloj y de

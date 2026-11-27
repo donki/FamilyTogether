@@ -179,7 +179,7 @@ public static class SharingState
 
     /// <summary>
     /// Olvida la caché: la próxima lectura vuelve a preguntar al servidor. Lo llama
-    /// <c>LocationSharing.NotifySharingChanged</c> cuando la interfaz pausa, reanuda, entra o
+    /// <see cref="SharingChanges.Notify"/> cuando la interfaz pausa, reanuda, entra o
     /// sale de un grupo, para que la pausa se cumpla desde la siguiente posición (FR-018).
     /// </summary>
     public static void InvalidateGroups() => _refreshedAt = DateTimeOffset.MinValue;

@@ -11,59 +11,30 @@ using AndroidUri = Android.Net.Uri;
 
 namespace FamilyTogether.Mobile.Platforms.Android;
 
-/// <inheritdoc cref="ILocationSharing"/>
-/// <remarks>
-/// <para><b>Permisos en dos pasos</b> (la única forma que Android admite desde la 11): primero la
-/// ubicación precisa «mientras se usa»; después, por separado, «todo el tiempo». En Android 11+
-/// el segundo paso no es un diálogo: el sistema abre la página de permisos de ubicación de la app
-/// en Ajustes y devuelve el resultado al volver.</para>
-/// <para>Solo con la ubicación aproximada no se puede compartir (todas las lecturas pasan de
-/// 25 m): se trata como <see cref="LocationPermissionState.Denied"/> y la interfaz guía a Ajustes.</para>
-/// </remarks>
-public sealed class LocationSharing : ILocationSharing
+/// <summary>
+/// Lo de Android para <see cref="SharingControl"/> (que es el <see cref="ILocationSharing"/> de la
+/// app): permisos, el servicio, las posiciones del sistema y las pantallas de Ajustes, sin decidir
+/// nada.
+/// </summary>
+public sealed class LocationSharing : ISharingControlSystem
 {
-    /// <summary>Tiempo máximo para una lectura fresca en el SOS.</summary>
-    private static readonly TimeSpan FreshFixTimeout = TimeSpan.FromSeconds(10);
-
-    /// <summary>Una lectura más vieja que esto se marca como «última conocida» (stale).</summary>
-    private static readonly TimeSpan FreshMaxAge = TimeSpan.FromMinutes(2);
-
     private static Context AppContext => global::Android.App.Application.Context;
-
-    public bool IsRunning => LocationSharingForegroundService.IsRunning;
 
     // ==================================================================================
     //  Permisos
     // ==================================================================================
 
-    public Task<LocationPermissionState> CheckPermissionAsync() => Task.FromResult(CurrentState(AppContext));
+    public bool HasFinePermission() => HasFinePermission(AppContext);
 
-    public async Task<LocationPermissionState> RequestPermissionAsync()
-    {
-        try
-        {
-            // Paso 1: precisa (Android muestra el diálogo con «precisa / aproximada»).
-            if (!HasFinePermission(AppContext))
-            {
-                await MainThread.InvokeOnMainThreadAsync(Permissions.RequestAsync<Permissions.LocationWhenInUse>);
-                if (!HasFinePermission(AppContext))
-                    return LocationPermissionState.Denied;
-            }
+    public bool HasBackgroundPermission() => HasBackgroundPermission(AppContext);
 
-            // Paso 2: en segundo plano (Android 10+). En 11+ abre la página de Ajustes.
-            if (OperatingSystem.IsAndroidVersionAtLeast(29) && !HasBackgroundPermission(AppContext))
-                await MainThread.InvokeOnMainThreadAsync(Permissions.RequestAsync<BackgroundLocationPermission>);
-        }
-        catch (Exception ex)
-        {
-            NativeLog.Warn("No se pudo pedir el permiso de ubicación.", ex);
-        }
+    public bool HasSeparateBackgroundPermission => OperatingSystem.IsAndroidVersionAtLeast(29);
 
-        return CurrentState(AppContext);
-    }
+    public Task RequestFinePermissionAsync() =>
+        MainThread.InvokeOnMainThreadAsync(Permissions.RequestAsync<Permissions.LocationWhenInUse>);
 
-    internal static LocationPermissionState CurrentState(Context context) =>
-        Autostart.PermissionState(HasFinePermission(context), HasBackgroundPermission(context));
+    public Task RequestBackgroundPermissionAsync() =>
+        MainThread.InvokeOnMainThreadAsync(Permissions.RequestAsync<BackgroundLocationPermission>);
 
     internal static bool HasFinePermission(Context context) =>
         ContextCompat.CheckSelfPermission(context, Manifest.Permission.AccessFineLocation) == Permission.Granted;
@@ -90,183 +61,69 @@ public sealed class LocationSharing : ILocationSharing
     //  Servicio
     // ==================================================================================
 
-    public void Start()
-    {
-        SharingState.Enabled = true;
-        SharingState.InvalidateGroups();
+    public bool ServiceRunning => LocationSharingForegroundService.IsRunning;
 
-        if (!HasFinePermission(AppContext))
-        {
-            // Queda anotado: en cuanto haya permiso y se abra la app, arranca.
-            NativeLog.Warn("Start sin permiso de ubicación: el servicio no se arranca todavía.");
-            return;
-        }
+    public void StartService() => LocationSharingForegroundService.StartService(AppContext);
 
-        LocationSharingForegroundService.StartService(AppContext);
-    }
+    public void StopService() => LocationSharingForegroundService.StopService(AppContext);
 
-    public void Stop()
-    {
-        SharingState.Enabled = false;
-        LocationSharingForegroundService.StopService(AppContext);
-    }
-
-    /// <summary>
-    /// Si el usuario compartía y el servicio no está vivo, lo arranca. Lo llama
-    /// <see cref="MainActivity"/> al abrirse (app en pantalla: Android lo permite siempre).
-    /// </summary>
-    internal static void ResumeIfEnabled()
-    {
-        try
-        {
-            if (SharingState.Enabled && !LocationSharingForegroundService.IsRunning && HasFinePermission(AppContext))
-                LocationSharingForegroundService.StartService(AppContext);
-        }
-        catch (Exception ex)
-        {
-            NativeLog.Warn("No se pudo reanudar la compartición al abrir la app.", ex);
-        }
-    }
-
-    /// <summary>
-    /// Avisa de que ha cambiado dónde se comparte (pausa, reanudar, entrar o salir de un grupo):
-    /// la siguiente posición vuelve a preguntar al servidor en vez de usar la caché. Conviene que
-    /// la interfaz lo llame tras <c>SetPauseAsync</c>, <c>LeaveGroupAsync</c> y al unirse.
-    /// </summary>
-    public static void NotifySharingChanged() => SharingState.InvalidateGroups();
+    /// <summary>Lo llama <see cref="MainActivity"/> al abrirse (ver <see cref="SharingControl.ResumeIfEnabled"/>).</summary>
+    internal static void ResumeIfEnabled() => new SharingControl(new LocationSharing()).ResumeIfEnabled();
 
     // ==================================================================================
-    //  Posición para el SOS
+    //  Posiciones
     // ==================================================================================
 
-    public async Task<(double Lat, double Lon, double Accuracy, DateTimeOffset At, bool Stale)?> GetCurrentOrLastAsync()
+    public async Task<LocationReading?> CurrentFixAsync(TimeSpan timeout)
     {
-        if (!HasFinePermission(AppContext))
-            return LastKnown();
-
-        try
-        {
-            var request = new GeolocationRequest(GeolocationAccuracy.Best, FreshFixTimeout);
-            var fix = await MainThread.InvokeOnMainThreadAsync(() => Geolocation.Default.GetLocationAsync(request))
-                .WaitAsync(FreshFixTimeout + TimeSpan.FromSeconds(2))
-                .ConfigureAwait(false);
-
-            if (fix is not null)
-            {
-                var stale = DateTimeOffset.UtcNow - fix.Timestamp > FreshMaxAge;
-                return (fix.Latitude, fix.Longitude, fix.Accuracy ?? 0, fix.Timestamp, stale);
-            }
-        }
-        catch (Exception ex)
-        {
-            // Sin GPS, en interior, tiempo agotado: se usa la última conocida con su hora.
-            NativeLog.Info($"SOS sin lectura fresca: {ex.GetType().Name}: {ex.Message}");
-        }
-
-        return LastKnown();
+        var request = new GeolocationRequest(GeolocationAccuracy.Best, timeout);
+        var fix = await MainThread.InvokeOnMainThreadAsync(() => Geolocation.Default.GetLocationAsync(request))
+            .ConfigureAwait(false);
+        return fix is null ? null : new LocationReading(null, fix.Latitude, fix.Longitude, fix.Accuracy, null, fix.Timestamp);
     }
 
-    /// <summary>La más reciente entre la del servicio y las últimas conocidas de cada proveedor.</summary>
-    private static (double Lat, double Lon, double Accuracy, DateTimeOffset At, bool Stale)? LastKnown()
+    public IReadOnlyList<LocationReading?> LastKnownFromProviders()
     {
         var fromProviders = new List<LocationReading?>();
-        try
+        if (AppContext.GetSystemService(Context.LocationService) is LocationManager manager)
         {
-            if (HasFinePermission(AppContext) &&
-                AppContext.GetSystemService(Context.LocationService) is LocationManager manager)
+            foreach (var provider in manager.GetProviders(false) ?? [])
             {
-                foreach (var provider in manager.GetProviders(false) ?? [])
-                {
-                    if (manager.GetLastKnownLocation(provider) is { } c)
-                        fromProviders.Add(new LocationReading(c.Provider, c.Latitude, c.Longitude,
-                            c.HasAccuracy ? c.Accuracy : null, null, DateTimeOffset.FromUnixTimeMilliseconds(c.Time)));
-                }
+                if (manager.GetLastKnownLocation(provider) is { } c)
+                    fromProviders.Add(new LocationReading(c.Provider, c.Latitude, c.Longitude,
+                        c.HasAccuracy ? c.Accuracy : null, null, DateTimeOffset.FromUnixTimeMilliseconds(c.Time)));
             }
         }
-        catch (Exception ex)
-        {
-            NativeLog.Warn("No se pudo leer la última ubicación conocida.", ex);
-        }
-
-        return Autostart.LastKnown(SharingEngine.LastFix, fromProviders);
+        return fromProviders;
     }
 
     // ==================================================================================
-    //  Batería y ajustes
+    //  Batería, ajustes y fabricante
     // ==================================================================================
 
-    /// <summary>
-    /// Excluida de la optimización de batería <b>y</b> sin restricción de segundo plano (2026-10-15):
-    /// con la app «Restringida» (Ajustes de Android o el ahorro de batería de MIUI/HyperOS), Android
-    /// puede cortar la ubicación con la pantalla apagada aunque esté excluida de la optimización.
-    /// </summary>
-    public bool IsIgnoringBatteryOptimizations
+    public BackgroundLimits ReadBackgroundLimits() => BackgroundLimits.Read(AppContext);
+
+    public bool HasBatteryOptimizations => OperatingSystem.IsAndroidVersionAtLeast(23);
+
+    public bool TryOpenIgnoreBatteryRequest() =>
+        TryStart(new Intent(Settings.ActionRequestIgnoreBatteryOptimizations, AndroidUri.Parse("package:" + AppContext.PackageName)));
+
+    public bool TryOpenBatteryOptimizationList() => TryStart(new Intent(Settings.ActionIgnoreBatteryOptimizationSettings));
+
+    public bool TryOpenAppDetails() =>
+        TryStart(new Intent(Settings.ActionApplicationDetailsSettings, AndroidUri.Parse("package:" + AppContext.PackageName)));
+
+    public bool TryOpenSettings() => TryStart(new Intent(Settings.ActionSettings));
+
+    public bool TryOpenComponent(string package, string activity)
     {
-        get
-        {
-            try
-            {
-                var limits = BackgroundLimits.Read(AppContext);
-                return limits.IgnoringBatteryOptimizations && !limits.BackgroundRestricted;
-            }
-            catch
-            {
-                return false;
-            }
-        }
+        var intent = new Intent();
+        intent.SetComponent(new ComponentName(package, activity));
+        return TryStart(intent);
     }
 
-    public void OpenBatteryOptimizationSettings()
-    {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(23))
-            return;
-
-        // Ya excluida pero «Restringida»: eso se cambia en la ficha de la app (Batería › Sin
-        // restricciones; en Xiaomi, Ahorro de batería › Sin restricciones).
-        if (BackgroundLimits.Read(AppContext) is { IgnoringBatteryOptimizations: true, BackgroundRestricted: true })
-        {
-            OpenAppSettings();
-            return;
-        }
-
-        // Diálogo directo del sistema «¿Permitir que se ejecute siempre en segundo plano?».
-        if (TryStart(new Intent(Settings.ActionRequestIgnoreBatteryOptimizations,
-                AndroidUri.Parse("package:" + AppContext.PackageName))))
-            return;
-
-        // Algunos fabricantes lo quitan: la lista general de optimización.
-        if (TryStart(new Intent(Settings.ActionIgnoreBatteryOptimizationSettings)))
-            return;
-
-        OpenAppSettings();
-    }
-
-    public void OpenAppSettings()
-    {
-        if (!TryStart(new Intent(Settings.ActionApplicationDetailsSettings,
-                AndroidUri.Parse("package:" + AppContext.PackageName))))
-            TryStart(new Intent(Settings.ActionSettings));
-    }
-
-    // ==================================================================================
-    //  Autoinicio del fabricante
-    // ==================================================================================
-
-    /// <summary>El fabricante (ver <see cref="Autostart.Detect"/>).</summary>
-    private static Vendor CurrentVendor =>
-        Autostart.Detect(Build.Manufacturer, Build.Brand, Build.SupportedAbis?.FirstOrDefault());
-
-    public string? ManufacturerAutostartHint => Autostart.Hint(CurrentVendor);
-
-    public void OpenManufacturerAutostartSettings() =>
-        Autostart.Open(CurrentVendor, (package, activity) =>
-        {
-            var intent = new Intent();
-            intent.SetComponent(new ComponentName(package, activity));
-            return TryStart(intent);
-        }, OpenAppSettings);
-
-    // ==================================================================================
+    public (string? Manufacturer, string? Brand, string? FirstAbi) Device =>
+        (Build.Manufacturer, Build.Brand, Build.SupportedAbis?.FirstOrDefault());
 
     /// <summary>
     /// Abre una pantalla desde la actividad visible o, si no la hay, desde el contexto de la app en

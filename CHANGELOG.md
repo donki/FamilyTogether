@@ -1,5 +1,28 @@
 # Changelog — Family Together
 
+## Sin publicar
+
+- **Cobertura de toda la app: 90,1 %** (8334 de 9248 líneas ejecutables), medida por primera vez con
+  el script común `Mobile/Shared/cobertura-app.py` (General §8.6: solo código ejecutable; lo que el
+  banco no compila, como `Platforms\Android`, se estima con las mismas reglas y cuenta como no
+  cubierto). Con esa medida la app estaba en **84,2 %** (el 88,1 % de la 2026.10.06.00 era el recuento
+  viejo de `tools\cobertura-app.py`). Sin cambiar lo que hace la app, la lógica que quedaba en
+  `Platforms\Android` pasa a `Services\Native`, detrás de una interfaz con doble en las pruebas:
+  - `SharingService` (de `LocationSharingForegroundService`, a través de `ISharingSystem`): qué se
+    pide al sistema en cada modo de `LocationPlan` (GPS y red moviéndose; red y pasiva quieto), la
+    alarma de «quieto», el latido y la lectura suelta, el reintento, la vuelta de la red, la cuenta
+    del bloqueo de CPU, `OnStartCommand`/`OnDestroy`. En Android quedan las llamadas al sistema.
+  - `NotificationPlan` y `SystemNotifier` (de `Notifier`): el canal y los botones de cada aviso (SOS
+    con alarma por `sos_alarm` con «Silenciar»; SOS normal con sonido y vibración propios; zonas y
+    solicitudes), los cinco canales, el permiso y qué hacer si algo falla.
+  - `SharingControl` (de `LocationSharing`): permisos en dos pasos, arrancar y parar, la posición del
+    SOS, batería y autoinicio del fabricante; y el arranque tras encender el móvil (`BootReceiver`).
+  - `MotionWatch` (de `SignificantMotion`), `BackgroundLimits.From`, `PushSetup` (Firebase una sola
+    vez), `PushMessages.RunNow` (FCM) y `NotificationRules.DeliverLink` (enlaces de `MainActivity`).
+  - Único cambio visible en el registro: en Android 7-10, si la lectura suelta del latido no llega a
+    tiempo, ahora también se apunta «Latido: no ha llegado ninguna lectura a tiempo» (antes solo en 11+).
+- **Pruebas**: 592 (antes 538): `SharingServiceTests`, `SharingControlTests` y `NativeExtrasTests`.
+
 ## 2026.11.05.00
 
 - **Primera versión en Google Play** (prueba cerrada). La app se ha dado de alta en Play Console con

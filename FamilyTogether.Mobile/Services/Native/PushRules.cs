@@ -87,6 +87,24 @@ public static class NotificationRules
     /// <summary>Un enlace que llega a la actividad es de la app (y se le entrega) si es de su esquema.</summary>
     public static bool IsAppLink(string? data) =>
         !string.IsNullOrWhiteSpace(data) && data.StartsWith(DeepLinkScheme + "://", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Entrega a la app (<c>App.HandleDeepLink</c>) el enlace con el que se abre la actividad, si es
+    /// suyo. Un enlace mal formado no puede tumbar la app.
+    /// </summary>
+    public static void DeliverLink(Func<string?> data, Action<string> handle)
+    {
+        try
+        {
+            var link = data();
+            if (IsAppLink(link))
+                handle(link!);
+        }
+        catch (Exception ex)
+        {
+            NativeLog.Warn("No se pudo entregar el enlace a la app.", ex);
+        }
+    }
 }
 
 /// <summary>
@@ -145,6 +163,23 @@ public static class PushMessages
         target.Show(content);
     }
 
+    /// <summary>
+    /// Hace el trabajo de un mensaje o de un token en el hilo de FCM, esperando como mucho
+    /// <paramref name="timeout"/>. Si falla (sin red, sin clave), queda en el registro: el servicio
+    /// de ubicación lo recoge en su consulta y la app vuelve a registrar el token al abrirse.
+    /// </summary>
+    public static void RunNow(Func<Task> work, TimeSpan timeout, string failure)
+    {
+        try
+        {
+            work().WaitAsync(timeout).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            NativeLog.Warn(failure, ex);
+        }
+    }
+
     /// <summary>Registra el token renovado de FCM (sin red, la app lo vuelve a registrar al abrirse).</summary>
     public static async Task RegisterTokenAsync(FamilyService? family, string? token)
     {
@@ -152,5 +187,41 @@ public static class PushMessages
             return;
 
         await family.RegisterPushTokenAsync(token).ConfigureAwait(false);
+    }
+}
+
+/// <summary>
+/// Inicializar Firebase una sola vez y sin <c>google-services.json</c> (lo usa <c>FirebaseSetup</c>).
+/// Si falla (valores mal copiados, sin Play Services), sin push: los avisos van por consulta.
+/// </summary>
+public sealed class PushSetup
+{
+    private readonly object _gate = new();
+
+    public bool IsInitialized { get; private set; }
+
+    /// <param name="configured">Hay proyecto de Firebase en la configuración.</param>
+    /// <param name="alreadyExists">Ya hay una FirebaseApp (por ejemplo, porque alguien añadió el JSON): se reutiliza.</param>
+    public void Run(bool configured, Func<bool> alreadyExists, Action initialize)
+    {
+        if (!configured)
+            return;
+
+        lock (_gate)
+        {
+            if (IsInitialized)
+                return;
+
+            try
+            {
+                if (!alreadyExists())
+                    initialize();
+                IsInitialized = true;
+            }
+            catch (Exception ex)
+            {
+                NativeLog.Warn("No se pudo inicializar Firebase; los avisos irán por consulta.", ex);
+            }
+        }
     }
 }

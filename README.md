@@ -43,13 +43,10 @@ dotnet test FamilyTogether.Core.Tests
 
 ## Pruebas
 
-535 pruebas (xUnit), todas pasan; el banco tarda unos 25 s (sin contar la compilación). Medido el
-2026-10-12:
+592 pruebas (xUnit), todas pasan; el banco tarda unos 30 s (sin contar la compilación). Medido el
+2026-11-27 con el script común `Mobile/Shared/cobertura-app.py` (constitución General §8.6):
 
-- **Cobertura de lo instrumentado: 98,1 %** de las líneas (5509 de 5613).
-- **Cobertura sobre toda la app: 87,2 %** (5509 de 6315 líneas ejecutables de C# de Core y Mobile).
-  Bajó del 90,1 % con el ahorro de batería (2026.10.06.00) y el latido de cada hora (2026.10.12.00)
-  en el servicio de Android; el plan para volver está en el CHANGELOG (2026.10.06.00).
+- **Cobertura sobre toda la app: 90,1 %** (8334 de 9248 líneas ejecutables de C# de Core y Mobile).
 
 Cómo se consigue: `FamilyTogether.Core.Tests\App\FamilyTogether.App.csproj` compila **toda la app
 MAUI** (páginas, controles, servicios y la lógica de la parte nativa) para `net10.0`, sin Android,
@@ -58,22 +55,15 @@ botones, contestan los diálogos, disparan los temporizadores) con dobles de MAU
 almacén seguro, hilo principal, animaciones, WebView del mapa) y un servidor Supabase falso con
 estado (`World`). Lo que hacía el servicio de ubicación, el FCM, los avisos y el inicio automático
 está en `Services\Native\` (sin tipos de Android); en `Platforms\Android` solo queda la llamada al
-sistema, que no se ejecuta aquí y **cuenta como no cubierta** (unas 700 líneas: es casi todo lo que
+sistema, que no se ejecuta aquí y **cuenta como no cubierta** (unas 720 líneas: es casi todo lo que
 falta).
 
-**Cómo se cuenta «toda la app»** (`tools\cobertura-app.py`, el mismo script que Credentials):
-
-- Ficheros: todos los `.cs` de `FamilyTogether.Core` y `FamilyTogether.Mobile`, sin `obj\`, `bin\`,
-  `*.g.cs`, `*.Designer.cs` ni los proyectos de pruebas.
-- Fichero que compila el banco: sus líneas ejecutables son las que marca coverlet (sin excluir
-  `CompilerGeneratedAttribute`: los métodos `async` y las lambdas cuentan), menos las llaves sueltas.
-- Fichero que el banco no compila (`Platforms\Android`): solo cuentan las **sentencias**; no cuentan
-  líneas vacías, comentarios, directivas, llaves y paréntesis sueltos, `using`/`namespace`,
-  atributos (también los partidos en varias líneas), constantes, campos sin inicializar, firmas
-  de métodos y propiedades, declaraciones sin cuerpo (`static extern`), `else`/`try`/`finally`/
-  `case`, ni nada dentro de interfaces y enum. Todas cuentan como **no cubiertas**.
-- Lo que va dentro de `#if ANDROID` en un fichero compilado no lo ve coverlet y no cuenta (unas 30
-  líneas).
+**Cómo se cuenta «toda la app»** (`Mobile/Shared/cobertura-app.py`, el script común de General §8.6):
+solo código ejecutable. En lo que compila el banco, las líneas que marca coverlet (sin excluir
+`CompilerGeneratedAttribute`: los métodos `async` y las lambdas cuentan); lo que no compila
+(`Platforms\Android`, los `#if ANDROID`) se estima con las mismas reglas (sentencias, cuerpos de
+métodos y accesores; fuera interfaces, enums, declaraciones, `using`, atributos y comentarios) y
+cuenta como **no cubierto**. `tools\cobertura-app.py` es el recuento viejo (da más).
 
 El servidor es falso (`FakeSupabase`): ninguna prueba sale a la red. Las de integración contra el
 Supabase real solo corren con `FT_INTEGRATION=1`.
@@ -82,7 +72,8 @@ Supabase real solo corren con `FT_INTEGRATION=1`.
 dotnet test FamilyTogether.Core.Tests
 # con cobertura
 dotnet test FamilyTogether.Core.Tests --collect:"XPlat Code Coverage" --results-directory cov
-python tools\cobertura-app.py cov --detalle
+# un --report por cada coverage.cobertura.xml de cov\ (son dos), cada uno con --defines= vacío
+python ..\Shared\cobertura-app.py --app . --report=cov\<id1>\coverage.cobertura.xml --defines= --report=cov\<id2>\coverage.cobertura.xml --defines= --detalle
 ```
 
 ## Licencia

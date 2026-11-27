@@ -19,45 +19,20 @@ namespace FamilyTogether.Mobile.Platforms.Android;
 /// </remarks>
 internal static class FirebaseSetup
 {
-    private static readonly object Gate = new();
+    private static readonly PushSetup Setup = new();
 
-    /// <summary>Verdadero si Firebase quedó inicializado en este proceso.</summary>
-    public static bool IsInitialized { get; private set; }
+    public static bool IsInitialized => Setup.IsInitialized;
 
-    public static void Initialize(Context context)
-    {
-        if (!FamilyTogetherConfig.IsPushConfigured)
-            return;
-
-        lock (Gate)
+    public static void Initialize(Context context) =>
+        Setup.Run(FamilyTogetherConfig.IsPushConfigured, () => FirebaseApp.GetApps(context).Count > 0, () =>
         {
-            if (IsInitialized)
-                return;
+            var options = new FirebaseOptions.Builder()
+                .SetProjectId(FamilyTogetherConfig.FcmProjectId)
+                .SetApplicationId(FamilyTogetherConfig.FcmApplicationId)
+                .SetApiKey(FamilyTogetherConfig.FcmApiKey)
+                .SetGcmSenderId(FamilyTogetherConfig.FcmSenderId)
+                .Build();
 
-            try
-            {
-                // Si ya existe (por ejemplo, porque alguien añadió el JSON), se reutiliza.
-                if (FirebaseApp.GetApps(context).Count > 0)
-                {
-                    IsInitialized = true;
-                    return;
-                }
-
-                var options = new FirebaseOptions.Builder()
-                    .SetProjectId(FamilyTogetherConfig.FcmProjectId)
-                    .SetApplicationId(FamilyTogetherConfig.FcmApplicationId)
-                    .SetApiKey(FamilyTogetherConfig.FcmApiKey)
-                    .SetGcmSenderId(FamilyTogetherConfig.FcmSenderId)
-                    .Build();
-
-                FirebaseApp.InitializeApp(context, options);
-                IsInitialized = true;
-            }
-            catch (Exception ex)
-            {
-                // Valores mal copiados o Play Services ausente: sin push, con consulta periódica.
-                NativeLog.Warn("No se pudo inicializar Firebase; los avisos irán por consulta.", ex);
-            }
-        }
-    }
+            FirebaseApp.InitializeApp(context, options);
+        });
 }

@@ -32,32 +32,18 @@ public class FamilyTogetherMessagingService : FirebaseMessagingService
         base.OnNewToken(token);
 #pragma warning restore CS0618, CS0672
 
-        try
-        {
-            PushMessages.RegisterTokenAsync(PlatformServiceLocator.Get<FamilyService>(), token)
-                .WaitAsync(HandleTimeout).GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            // Sin red en este momento: la app vuelve a registrar el token al abrirse.
-            NativeLog.Warn("No se pudo registrar el token nuevo de FCM.", ex);
-        }
+        // Sin red en este momento: la app vuelve a registrar el token al abrirse.
+        PushMessages.RunNow(() => PushMessages.RegisterTokenAsync(PlatformServiceLocator.Get<FamilyService>(), token),
+            HandleTimeout, "No se pudo registrar el token nuevo de FCM.");
     }
 
     public override void OnMessageReceived(RemoteMessage message)
     {
         base.OnMessageReceived(message);
 
-        try
-        {
-            PushMessages.HandleAsync(message.Data, PlatformServiceLocator.Get<FamilyService>(), PlatformServiceLocator.Get<EventFeed>(),
-                    () => PlatformServiceLocator.Get<INotifier>() ?? new Notifier())
-                .WaitAsync(HandleTimeout).GetAwaiter().GetResult();
-        }
-        catch (Exception ex)
-        {
-            // Si falla (sin red, sin clave), el servicio de ubicación lo recogerá en su consulta.
-            NativeLog.Warn("No se pudo procesar un mensaje de FCM.", ex);
-        }
+        // Si falla (sin red, sin clave), el servicio de ubicación lo recogerá en su consulta.
+        PushMessages.RunNow(() => PushMessages.HandleAsync(message.Data, PlatformServiceLocator.Get<FamilyService>(),
+                PlatformServiceLocator.Get<EventFeed>(), () => PlatformServiceLocator.Get<INotifier>() ?? new Notifier()),
+            HandleTimeout, "No se pudo procesar un mensaje de FCM.");
     }
 }

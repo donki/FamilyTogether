@@ -24,23 +24,8 @@ public class BootReceiver : BroadcastReceiver
 {
     public override void OnReceive(Context? context, Intent? intent)
     {
-        try
-        {
-            if (context is null || !SharingState.Enabled)
-                return;
-
-            if (!LocationSharing.HasBackgroundPermission(context))
-            {
-                NativeLog.Info("Arranque: se compartía la ubicación pero falta el permiso de segundo plano; se reanudará al abrir la app.");
-                return;
-            }
-
-            NativeLog.Info($"Arranque ({intent?.Action}): se reanuda la compartición de la ubicación.");
-            LocationSharingForegroundService.StartService(context);
-        }
-        catch (Exception ex)
-        {
-            NativeLog.Error("Error al reanudar la compartición tras el arranque.", ex);
-        }
+        if (context is not null)
+            SharingControl.ResumeAfterBoot(intent?.Action, () => LocationSharing.HasBackgroundPermission(context),
+                () => LocationSharingForegroundService.StartService(context));
     }
 }

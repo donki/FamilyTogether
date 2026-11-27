@@ -12,6 +12,8 @@ namespace FamilyTogether.Mobile.Platforms.Android;
 
 /// <inheritdoc cref="INotifier"/>
 /// <remarks>
+/// <para>Qué aviso se muestra y qué hacer si falla está en <see cref="SystemNotifier"/> y
+/// <see cref="NotificationPlan"/> (sin Android, probados); aquí, las llamadas al sistema.</para>
 /// <para>Cinco canales separados (Mobile §10), para que el usuario pueda silenciar uno sin perder
 /// los demás:</para>
 /// <list type="bullet">
@@ -32,120 +34,67 @@ namespace FamilyTogether.Mobile.Platforms.Android;
 /// <para>El identificador de cada aviso sale del <c>event_id</c>: si el mismo evento llega por FCM
 /// y por la consulta, se sustituye en vez de duplicarse.</para>
 /// </remarks>
-public sealed class Notifier : INotifier
+public sealed class Notifier() : SystemNotifier(new AndroidNotifications())
 {
-    private const string ChannelSos = NotificationRules.ChannelSos;
-    private const string ChannelZones = NotificationRules.ChannelZones;
-    private const string ChannelRequests = NotificationRules.ChannelRequests;
-    private const string ChannelService = NotificationRules.ChannelService;
-    private const string ChannelSosAlarm = NotificationRules.ChannelSosAlarm;
-
-    private static readonly long[] SosVibration = [0, 600, 250, 600, 250, 600];
-
-    public bool AreEnabled
+    /// <summary>Lo de Android para <see cref="SystemNotifier"/>: el gestor de avisos y el constructor del aviso.</summary>
+    private sealed class AndroidNotifications : INotificationSystem
     {
-        get
+        private static Context AppContext => global::Android.App.Application.Context;
+
+        public bool NotificationsEnabled() => NotificationManagerCompat.From(AppContext)?.AreNotificationsEnabled() ?? false;
+
+        public bool HasRuntimePermission => OperatingSystem.IsAndroidVersionAtLeast(33);
+
+        public async Task<bool> RequestRuntimePermissionAsync() =>
+            await MainThread.InvokeOnMainThreadAsync(Permissions.RequestAsync<Permissions.PostNotifications>) == PermissionStatus.Granted;
+
+        public void EnsureChannels() => Notifier.EnsureChannels(AppContext);
+
+        public bool StartSosAlarm() => SosAlarm.Start(AppContext);
+
+        public bool IsPermissionError(Exception ex) => ex is Java.Lang.SecurityException;
+
+        public void Cancel(int notificationId) => NotificationManagerCompat.From(AppContext)?.Cancel(notificationId);
+
+        public void Post(NotificationSpec spec)
         {
-            try
-            {
-                return NotificationManagerCompat.From(global::Android.App.Application.Context)?.AreNotificationsEnabled() ?? false;
-            }
-            catch (Exception ex)
-            {
-                NativeLog.Warn("No se pudo consultar si las notificaciones están activadas.", ex);
-                return false;
-            }
-        }
-    }
-
-    public async Task<bool> RequestPermissionAsync()
-    {
-        try
-        {
-            if (!OperatingSystem.IsAndroidVersionAtLeast(33))
-                return AreEnabled;
-
-            var status = await MainThread.InvokeOnMainThreadAsync(Permissions.RequestAsync<Permissions.PostNotifications>);
-            return status == PermissionStatus.Granted && AreEnabled;
-        }
-        catch (Exception ex)
-        {
-            NativeLog.Warn("No se pudo pedir el permiso de notificaciones.", ex);
-            return AreEnabled;
-        }
-    }
-
-    public void Show(NotificationContent content)
-    {
-        try
-        {
-            var context = global::Android.App.Application.Context;
-            EnsureChannels(context);
-
-            var (title, body) = NotificationTexts.Build(content);
-            var channel = NotificationRules.ChannelFor(content.Channel);
-            var id = NotificationRules.NotificationIdFor(content.EventId);
-            var isSos = channel == ChannelSos;
-
-            // Con «Sonar aunque esté en silencio», suena la alarma de la app y el aviso va por el
-            // canal sin sonido propio, para que no se pisen. Si la alarma no arranca, canal normal.
-            var loud = isSos && SharingState.SosLoud && SosAlarm.Start(context);
-            if (loud)
-                channel = ChannelSosAlarm;
+            var context = AppContext;
 
             // Cada Set* del binding devuelve un Builder anulable: se llama sobre la misma variable.
-            var builder = new NotificationCompat.Builder(context, channel);
+            var builder = new NotificationCompat.Builder(context, spec.Channel);
             builder.SetSmallIcon(Resource.Drawable.ic_notification);
-            builder.SetContentTitle(title);
-            builder.SetContentText(body);
+            builder.SetContentTitle(spec.Title);
+            builder.SetContentText(spec.Body);
             var style = new NotificationCompat.BigTextStyle();
-            style.BigText(body);
+            style.BigText(spec.Body);
             builder.SetStyle(style);
             builder.SetAutoCancel(true);
-            builder.SetContentIntent(OpenAppIntent(context, content, id));
+            builder.SetContentIntent(OpenAppIntent(context, spec.Link, spec.Id));
             builder.SetWhen(Java.Lang.JavaSystem.CurrentTimeMillis());
             builder.SetShowWhen(true);
-            builder.SetPriority(isSos ? (int)NotificationPriority.Max : (int)NotificationPriority.Default);
-            builder.SetCategory(isSos ? NotificationCompat.CategoryAlarm
-                : channel == ChannelZones ? NotificationCompat.CategoryStatus
-                : NotificationCompat.CategorySocial);
+            builder.SetPriority(spec.MaxPriority ? (int)NotificationPriority.Max : (int)NotificationPriority.Default);
+            builder.SetCategory(spec.Kind switch
+            {
+                NotificationKind.Alarm => NotificationCompat.CategoryAlarm,
+                NotificationKind.Status => NotificationCompat.CategoryStatus,
+                _ => NotificationCompat.CategorySocial,
+            });
 
-            if (loud)
+            if (spec.SilenceAction)
             {
                 var silence = SosAlarm.SilenceIntent(context);
-                builder.AddAction(0, Text("SosAlarmSilence", "Silence"), silence);
+                builder.AddAction(0, NotificationSpec.SilenceText, silence);
                 builder.SetDeleteIntent(silence);
             }
-            else if (isSos)
+            if (spec.OwnSoundAndVibration)
             {
                 // Antes de Android 8 no hay canales: sonido y vibración van en el propio aviso.
-                builder.SetVibrate(SosVibration);
+                builder.SetVibrate(NotificationPlan.SosVibration);
                 builder.SetSound(RingtoneManager.GetDefaultUri(RingtoneType.Alarm));
             }
 
             if (builder.Build() is { } notification)
-                NotificationManagerCompat.From(context)!.Notify(id, notification);
-        }
-        catch (Java.Lang.SecurityException ex)
-        {
-            // Permiso de notificaciones retirado: no hay nada que mostrar ni que romper.
-            NativeLog.Warn("Aviso no mostrado: sin permiso de notificaciones.", ex);
-        }
-        catch (Exception ex)
-        {
-            NativeLog.Error("No se pudo mostrar un aviso.", ex);
-        }
-    }
-
-    public void Cancel(Guid eventId)
-    {
-        try
-        {
-            NotificationManagerCompat.From(global::Android.App.Application.Context)?.Cancel(NotificationRules.NotificationIdFor(eventId));
-        }
-        catch (Exception ex)
-        {
-            NativeLog.Warn("No se pudo quitar un aviso.", ex);
+                NotificationManagerCompat.From(context)!.Notify(spec.Id, notification);
         }
     }
 
@@ -165,36 +114,35 @@ public sealed class Notifier : INotifier
             if (manager is null)
                 return;
 
-            var sos = new NotificationChannel(ChannelSos, Text("ChannelSos", "SOS"), NotificationImportance.High);
-            sos.EnableVibration(true);
-            sos.SetVibrationPattern(SosVibration);
-            sos.EnableLights(true);
-            sos.LockscreenVisibility = NotificationVisibility.Public;
-            sos.SetBypassDnd(true);   // Solo tiene efecto con acceso a la política; ver el resumen de la clase.
-            var alarmAttributes = new AudioAttributes.Builder()
-                .SetUsage(AudioUsageKind.Alarm)!
-                .SetContentType(AudioContentType.Sonification)!
-                .Build();
-            sos.SetSound(RingtoneManager.GetDefaultUri(RingtoneType.Alarm), alarmAttributes);
+            var channels = new List<NotificationChannel>();
+            foreach (var spec in NotificationPlan.Channels)
+            {
+                var channel = new NotificationChannel(spec.Id, spec.Name, spec.Importance switch
+                {
+                    ChannelImportance.High => NotificationImportance.High,
+                    ChannelImportance.Low => NotificationImportance.Low,
+                    _ => NotificationImportance.Default,
+                });
+                if (spec.Vibration is { } vibrate)
+                    channel.EnableVibration(vibrate);
+                if (spec.VibrationPattern is { } pattern)
+                    channel.SetVibrationPattern(pattern);
+                if (spec.Lights)
+                    channel.EnableLights(true);
+                if (spec.PublicOnLockscreen)
+                    channel.LockscreenVisibility = NotificationVisibility.Public;
+                if (spec.BypassDnd)
+                    channel.SetBypassDnd(true);   // Solo tiene efecto con acceso a la política; ver el resumen de la clase.
+                if (spec.Sound == ChannelSound.None)
+                    channel.SetSound(null, null);
+                else if (spec.Sound == ChannelSound.Alarm)
+                    channel.SetSound(RingtoneManager.GetDefaultUri(RingtoneType.Alarm), AlarmAttributes());
+                if (spec.ShowBadge is { } badge)
+                    channel.SetShowBadge(badge);
+                channels.Add(channel);
+            }
 
-            // El SOS cuando suena la alarma de la app (SosAlarm): emergente y en la pantalla de
-            // bloqueo, pero sin sonido ni vibración propios (los pone la alarma).
-            var sosAlarm = new NotificationChannel(ChannelSosAlarm, Text("ChannelSosAlarm", "SOS with alarm"), NotificationImportance.High);
-            sosAlarm.EnableVibration(false);
-            sosAlarm.SetSound(null, null);
-            sosAlarm.EnableLights(true);
-            sosAlarm.LockscreenVisibility = NotificationVisibility.Public;
-            sosAlarm.SetBypassDnd(true);
-
-            var zones = new NotificationChannel(ChannelZones, Text("ChannelZones", "Zones"), NotificationImportance.Default);
-            var requests = new NotificationChannel(ChannelRequests, Text("ChannelRequests", "Requests"), NotificationImportance.Default);
-
-            var service = new NotificationChannel(ChannelService, Text("ChannelService", "Location sharing"), NotificationImportance.Low);
-            service.SetShowBadge(false);
-            service.EnableVibration(false);
-            service.SetSound(null, null);
-
-            manager.CreateNotificationChannels([sos, sosAlarm, zones, requests, service]);
+            manager.CreateNotificationChannels(channels);
         }
         catch (Exception ex)
         {
@@ -202,7 +150,11 @@ public sealed class Notifier : INotifier
         }
     }
 
-    private static string Text(string key, string fallback) => NotificationRules.Text(key, fallback);
+    private static AudioAttributes? AlarmAttributes() =>
+        new AudioAttributes.Builder()
+            .SetUsage(AudioUsageKind.Alarm)!
+            .SetContentType(AudioContentType.Sonification)!
+            .Build();
 
     /// <summary>
     /// Al tocar el aviso se abre la app en ese grupo y evento: <see cref="MainActivity"/> recibe
@@ -210,10 +162,8 @@ public sealed class Notifier : INotifier
     /// aviso trae sitio) y se lo pasa a
     /// <c>App.HandleDeepLink</c>. PendingIntent inmutable (obligatorio desde Android 12).
     /// </summary>
-    private static PendingIntent? OpenAppIntent(Context context, NotificationContent content, int requestCode)
+    private static PendingIntent? OpenAppIntent(Context context, string link, int requestCode)
     {
-        var link = NotificationRules.EventLink(content);
-
         var intent = new Intent(context, typeof(MainActivity));
         intent.SetAction(Intent.ActionView);
         intent.SetData(AndroidUri.Parse(link));

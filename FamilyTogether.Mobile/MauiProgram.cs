@@ -61,7 +61,7 @@ public static class MauiProgram
 
 #if ANDROID
         // La parte nativa: servicio de ubicacion en primer plano, FCM y avisos.
-        builder.Services.AddSingleton<ILocationSharing, Platforms.Android.LocationSharing>();
+        builder.Services.AddSingleton<ILocationSharing>(_ => new Services.Native.SharingControl(new Platforms.Android.LocationSharing()));
         builder.Services.AddSingleton<IPushService, Platforms.Android.PushService>();
         builder.Services.AddSingleton<INotifier, Platforms.Android.Notifier>();
 #endif
