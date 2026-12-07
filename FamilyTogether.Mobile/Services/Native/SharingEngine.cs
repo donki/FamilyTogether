@@ -54,8 +54,8 @@ public interface ISharingDevice
     /// <summary>
     /// Despertar al servicio dentro de <paramref name="after"/> para reintentar lo que quedó sin
     /// enviar (<see cref="SharingEngine.RunCycleAsync"/>), también con la pantalla apagada y en Doze:
-    /// el ciclo de 60 s es un temporizador que se para cuando la CPU duerme. La nueva sustituye a la
-    /// anterior. Puede llamarse desde cualquier hilo.
+    /// el ciclo de 60 s es un temporizador que se para cuando la CPU duerme. Si ya hay un reintento
+    /// que salta antes, se queda ese (si no, sin red, se iría aplazando). Puede llamarse desde cualquier hilo.
     /// </summary>
     void ScheduleRetry(TimeSpan after);
 

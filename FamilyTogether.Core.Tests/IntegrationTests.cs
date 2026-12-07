@@ -180,4 +180,33 @@ public class IntegrationTests
         await b.LeaveGroupAsync(group.Id);
         await a.LeaveGroupAsync(group.Id);
     }
+
+    /// <summary>
+    /// Ayuda para probar en dos móviles (2026-12-06): un tercer usuario, sin móvil, pide entrar con el
+    /// código de invitación de <c>FT_JOIN_CODE</c> (y el nombre de <c>FT_JOIN_NAME</c>), para ver en los
+    /// móviles de los administradores el aviso «X quiere unirse» y que se quita en los demás al aprobar.
+    /// Solo corre con <c>FT_INTEGRATION=1</c> y ese código; si se aprueba en el móvil, lo comprueba.
+    /// </summary>
+    [Fact]
+    public async Task Tercer_usuario_pide_entrar_con_FT_JOIN_CODE()
+    {
+        var code = Environment.GetEnvironmentVariable("FT_JOIN_CODE");
+        if (!Enabled || string.IsNullOrWhiteSpace(code))
+            return;
+
+        var c = NewUser();
+        await c.Client.EnsureSignedInAsync();
+        var name = Environment.GetEnvironmentVariable("FT_JOIN_NAME") is { Length: > 0 } n ? n : "Carla";
+        var request = await c.RequestJoinAsync(code, name);
+        Console.WriteLine($"Solicitud {request} enviada como {name}; esperando la aprobación (2 min).");
+
+        var state = JoinState.Pending;
+        for (var i = 0; i < 24 && state == JoinState.Pending; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            state = await c.CheckMyRequestAsync(request);
+        }
+        Console.WriteLine($"Estado: {state}");
+        Assert.NotEqual(JoinState.Pending, state);
+    }
 }

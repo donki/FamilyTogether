@@ -186,6 +186,20 @@ public class SupabaseClientTests
     }
 
     [Fact]
+    public async Task WebExceptionDeAndroidEsNetwork()
+    {
+#pragma warning disable SYSLIB0014
+        var thrown = new WebException("Unable to resolve host \"x.supabase.co\": No address associated with hostname");
+#pragma warning restore SYSLIB0014
+        var client = new SupabaseClient(new HttpClient(new Throwing(thrown)),
+            TestStore.SignedIn(Guid.NewGuid()), FakeSupabase.Url, "clave");
+
+        var ex = await Assert.ThrowsAsync<FamilyTogetherException>(() => client.RpcAsync("x", new { }));
+        Assert.True(ex.IsNetwork);
+        Assert.Same(thrown, ex.InnerException);
+    }
+
+    [Fact]
     public async Task IOExceptionEsNetwork()
     {
         var client = new SupabaseClient(new HttpClient(new Throwing(new IOException("cortada"))),

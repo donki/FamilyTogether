@@ -15,12 +15,16 @@ namespace FamilyTogether.Mobile.Platforms.Android;
 /// comparado con el GPS). Tras cada disparo se vuelve a armar.</para>
 /// <para>Si el dispositivo no lo tiene (o falla), <see cref="MotionWatch.Available"/> es falso y todo sigue como
 /// antes: el GPS bueno entra en el historial sin mirar el movimiento.</para>
+/// <para>En Debug se puede fingir (<c>DebugMotion</c>): un sensor que solo salta por adb.</para>
 /// </remarks>
 internal sealed class SignificantMotion : TriggerEventListener, IMotionTrigger
 {
     private readonly Context _context;
     private SensorManager? _manager;
     private Sensor? _sensor;
+#if DEBUG
+    private bool _fake;
+#endif
 
     public SignificantMotion(Context context)
     {
@@ -33,15 +37,31 @@ internal sealed class SignificantMotion : TriggerEventListener, IMotionTrigger
 
     public string? Find()
     {
+#if DEBUG
+        _fake = SharedPrefsStore.Open()?.GetBool(DebugMotion.FakeSensorKey, false) == true;
+        if (_fake)
+            return DebugMotion.FakeSensorDescription;
+#endif
         _manager = (SensorManager?)_context.GetSystemService(Context.SensorService);
         _sensor = _manager?.GetDefaultSensor(SensorType.SignificantMotion);
         return _sensor is null ? null : $"{_sensor.Name}, {_sensor.Power} mA";
     }
 
-    public bool Request() => _manager is not null && _sensor is not null && _manager.RequestTriggerSensor(this, _sensor);
+    public bool Request()
+    {
+#if DEBUG
+        if (_fake)
+            return true;
+#endif
+        return _manager is not null && _sensor is not null && _manager.RequestTriggerSensor(this, _sensor);
+    }
 
     public void Cancel()
     {
+#if DEBUG
+        if (_fake)
+            return;
+#endif
         if (_manager is not null && _sensor is not null)
             _manager.CancelTriggerSensor(this, _sensor);
     }

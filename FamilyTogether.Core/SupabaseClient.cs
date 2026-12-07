@@ -364,6 +364,15 @@ public sealed class SupabaseClient
         {
             throw new FamilyTogetherException(FamilyTogetherException.Network, ex.Message, ex);
         }
+#pragma warning disable SYSLIB0014 // WebException: es la que lanza el HttpClient de Android sin red.
+        catch (WebException ex)
+#pragma warning restore SYSLIB0014
+        {
+            // En Android, sin red, el AndroidMessageHandler lanza WebException («Unable to resolve
+            // host») en vez de HttpRequestException: se escapaba como error (visto el 2026-12-06 al
+            // evaluar las zonas sin red con la pantalla apagada).
+            throw new FamilyTogetherException(FamilyTogetherException.Network, ex.Message, ex);
+        }
     }
 
     private HttpRequestMessage Request(HttpMethod method, string path, string? json, string? bearer, string? prefer = null)

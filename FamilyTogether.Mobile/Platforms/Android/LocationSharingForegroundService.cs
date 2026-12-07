@@ -78,6 +78,36 @@ public class LocationSharingForegroundService : Service, ILocationListener, ISha
         _motion = new SignificantMotion(this).Watch;
     }
 
+#if DEBUG
+    /// <summary>El servicio vivo para el extra de depuración del movimiento (<see cref="DebugMotionReceiver"/>).</summary>
+    internal static IDebugMotionTarget? DebugTarget => _instance is { } service && _running ? new DebugMotionTarget(service) : null;
+
+    private sealed class DebugMotionTarget(LocationSharingForegroundService service) : IDebugMotionTarget
+    {
+        public void SetFakeSensor(bool on)
+        {
+            // Primero se desarma el de antes (real o fingido), luego se guarda y se vuelve a armar.
+            var listening = service._moved is not null;
+            if (listening)
+                service._motion.Stop();
+            DebugMotionReceiver.SaveFakeSensor(on);
+            if (listening)
+            {
+                service._motion.Start();
+                service._sharing.MotionRearmed();
+            }
+        }
+
+        public bool Trigger(DateTimeOffset now)
+        {
+            if (!_running || service._moved is null)
+                return false;
+            service._motion.Triggered(now);
+            return true;
+        }
+    }
+#endif
+
     // ==================================================================================
     //  Arranque y parada (desde LocationSharing y BootReceiver)
     // ==================================================================================
@@ -187,7 +217,12 @@ public class LocationSharingForegroundService : Service, ILocationListener, ISha
     //  Lo que llega del sistema
     // ==================================================================================
 
-    public void OnLocationChanged(AndroidLocation location) => _sharing.Deliver(ToReading(location));
+    public void OnLocationChanged(AndroidLocation location) =>
+#if DEBUG
+        _sharing.Deliver(DebugMotion.Apply(ToReading(location)));
+#else
+        _sharing.Deliver(ToReading(location));
+#endif
 
     public void OnProviderDisabled(string provider) => _sharing.ProviderChanged(provider, false);
 

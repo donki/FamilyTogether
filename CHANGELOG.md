@@ -1,6 +1,31 @@
 # Changelog — Family Together
 
-## Sin publicar
+## 2026.12.07.00 (sin publicar)
+
+Pruebas de la pantalla apagada en MuMu (sin el Xiaomi), con el proveedor de prueba y un sensor de
+movimiento fingido:
+
+- **Extra de depuración, solo Debug** (`DebugMotion` + `DebugMotionReceiver`, no existe en Release):
+  finge el sensor de movimiento significativo y la velocidad del GPS, que el proveedor de prueba no da:
+  `adb shell am broadcast -a com.socratic.familytogether.debug.MOTION -p com.socratic.familytogether
+  [--ez fake_sensor true|false] [--ef speed 1.5] [--ez trigger true]`.
+- **Probado y bien**: con la pantalla apagada y `deviceidle force-idle`, el sensor fingido pasa el
+  servicio de «quieto» a «en movimiento» y las posiciones salen al servidor; sin red (`svc wifi/data
+  disable`) quedan en la cola con su hora y al volver la red sale «Ha vuelto la red: se envía lo
+  pendiente» y la cola se vacía; a los 5 min sin movimiento, «Móvil quieto: GPS apagado».
+- **Arreglado: el reintento de lo pendiente sin red no llegaba a saltar.** Cada lectura o vuelta del
+  ciclo con algo pendiente volvía a pedir la alarma (15 min sin red) y la nueva sustituía a la
+  anterior, así que se iba aplazando (29 min sin red y ningún «Reintento de lo que quedó sin enviar»).
+  Ahora, si ya hay un reintento que salta antes, se queda ese (contando el margen de la alarma
+  inexacta, hasta el doble del plazo).
+- **Arreglado: sin red, evaluar las zonas acababa en error.** En Android, el cliente HTTP lanza
+  `WebException` («Unable to resolve host») en vez de `HttpRequestException` y se escapaba como error
+  en lugar de tratarse como «sin red» (zonas de la caché, se reintenta).
+- Ayuda para probar con dos móviles: `IntegrationTests.Tercer_usuario_pide_entrar_con_FT_JOIN_CODE`
+  (con `FT_INTEGRATION=1` y `FT_JOIN_CODE`), un tercer usuario sin móvil que pide entrar en un grupo.
+- **Pruebas**: 599 (antes 592).
+
+## Sin publicar (2026-11-27)
 
 - **Cobertura de toda la app: 90,1 %** (8334 de 9248 líneas ejecutables), medida por primera vez con
   el script común `Mobile/Shared/cobertura-app.py` (General §8.6: solo código ejecutable; lo que el

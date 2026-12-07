@@ -551,6 +551,36 @@ public class SharingServiceTests : IDisposable
     }
 
     [Fact]
+    public void Reintento_UnoYaProgramadoAntesNoSeAplaza()
+    {
+        var (service, system) = Service();
+        service.Start();
+
+        // Sin red: 15 min. Cada lectura o vuelta del ciclo lo vuelve a pedir y no debe aplazarse.
+        service.ScheduleRetry(TimeSpan.FromMinutes(15));
+        Assert.Equal(TimeSpan.FromMinutes(15), system.RetryAlarm);
+        service.ScheduleRetry(TimeSpan.FromMinutes(15));
+        service.ScheduleRetry(TimeSpan.FromMinutes(20));
+        Assert.Equal(TimeSpan.FromMinutes(15), system.RetryAlarm);
+
+        // Con red (2 min) sí se adelanta.
+        service.ScheduleRetry(TimeSpan.FromMinutes(2));
+        Assert.Equal(TimeSpan.FromMinutes(2), system.RetryAlarm);
+
+        // Tras saltar, el siguiente se programa de nuevo aunque sea más tarde.
+        service.OnRetryAlarm();
+        service.ScheduleRetry(TimeSpan.FromMinutes(15));
+        Assert.Equal(TimeSpan.FromMinutes(15), system.RetryAlarm);
+
+        // Y al parar y volver a arrancar, también.
+        service.Stop();
+        service.Start();
+        service.ScheduleRetry(TimeSpan.FromMinutes(20));
+        Assert.Equal(TimeSpan.FromMinutes(20), system.RetryAlarm);
+        service.Stop();
+    }
+
+    [Fact]
     public async Task VueltaDeLaRed_EnviaLoPendienteSoloSiLoHay()
     {
         var world = new World(_host.Phone);

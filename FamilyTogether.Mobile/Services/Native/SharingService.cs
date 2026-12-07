@@ -131,6 +131,9 @@ public sealed class SharingService : ISharingDevice
     private bool _listening;
     private bool _watchingNetwork;
     private Timer? _timer;
+    private readonly object _retryGate = new();
+    private DateTimeOffset? _retryDue;
+    private DateTimeOffset _retryLatest;
 
     public SharingService(ISharingSystem system)
     {
@@ -253,6 +256,8 @@ public sealed class SharingService : ISharingDevice
         CancelStillCheck();
         CancelAlarm(_system.CancelHeartbeatAlarm);
         CancelAlarm(_system.CancelRetryAlarm);
+        lock (_retryGate)
+            _retryDue = null;
         StopWatchingNetwork();
         StopListening();
         ReleaseWakeLock();
@@ -425,6 +430,19 @@ public sealed class SharingService : ISharingDevice
         }
     }
 
+    /// <summary>
+    /// El sensor de movimiento se ha vuelto a armar con el servicio en marcha (el extra de depuración
+    /// que lo finge): la comprobación de «quieto» y el modo, según el sensor de ahora.
+    /// </summary>
+    public void MotionRearmed()
+    {
+        if (!Running)
+            return;
+
+        ScheduleStillCheck();
+        Engine.UpdateTracking(DateTimeOffset.UtcNow);
+    }
+
     /// <summary>La alarma: si sigue moviéndose (otro aviso o velocidad), se vuelve a programar.</summary>
     public void OnStillAlarm()
     {
@@ -542,13 +560,30 @@ public sealed class SharingService : ISharingDevice
     //  Reintento de lo pendiente y vuelta de la red
     // ==================================================================================
 
-    /// <summary>Alarma para reintentar lo que no salió (<see cref="SharingEngine.RetryPendingAfter"/>).</summary>
+    /// <summary>
+    /// Alarma para reintentar lo que no salió (<see cref="SharingEngine.RetryPendingAfter"/>). Si ya hay
+    /// una que salta antes, se deja: cada lectura o vuelta del ciclo con algo pendiente la pide otra
+    /// vez y, como la nueva sustituye a la anterior, sin red (15 min) el reintento se iba aplazando
+    /// y no llegaba a saltar nunca (visto el 2026-12-06 en MuMu sin red: 18 min sin reintento).
+    /// </summary>
     public void ScheduleRetry(TimeSpan after)
     {
         try
         {
             if (!Running)
                 return;
+
+            // La alarma es inexacta: Android puede darla hasta un 75 % del plazo más tarde. Mientras
+            // no haya saltado (y como mucho el doble del plazo, por si se perdiera), cuenta como pendiente.
+            var now = DateTimeOffset.UtcNow;
+            var due = now + after;
+            lock (_retryGate)
+            {
+                if (_retryDue is { } scheduled && _retryLatest > now && scheduled <= due)
+                    return;
+                _retryDue = due;
+                _retryLatest = now + after + after;
+            }
 
             _system.SetRetryAlarm(after);
         }
@@ -564,6 +599,8 @@ public sealed class SharingService : ISharingDevice
         if (!Running)
             return;
 
+        lock (_retryGate)
+            _retryDue = null;
         NativeLog.Info("Reintento de lo que quedó sin enviar.");
         RunAwake(Engine.RunCycleAsync);
     }
