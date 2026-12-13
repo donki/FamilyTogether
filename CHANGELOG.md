@@ -8,7 +8,7 @@
   `Platforms/Android/proguard.cfg`. El DEX pasa de 19,8 MB a 9,79 MB. Probada en un móvil real
   con Android 16 (bienvenida, permisos de ubicación, mapa con la posición, servicio de mensajes, Grupos y escáner de QR con la cámara; con R8 solo se quedaba en 10,1 MB y se quitan de la lista de clases conservadas Tink y androidx.constraintlayout.core, que solo usa Java por dentro): sin cierres.
 
-## 2026.12.07.00 (sin publicar)
+## 2026.12.07.00 (no se subió sola: va dentro de la 2026.12.13.00)
 
 Pruebas de la pantalla apagada en MuMu (sin el Xiaomi), con el proveedor de prueba y un sensor de
 movimiento fingido:
