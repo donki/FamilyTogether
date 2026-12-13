@@ -16,8 +16,8 @@
     <ApplicationId>com.socratic.familytogether</ApplicationId>
 
     <!-- Version (constitucion Mobile 3: los dos valores en sincronia, esquema de fecha) -->
-    <ApplicationDisplayVersion>2026.12.07.00</ApplicationDisplayVersion>
-    <ApplicationVersion>2026120700</ApplicationVersion>
+    <ApplicationDisplayVersion>2026.12.13.00</ApplicationDisplayVersion>
+    <ApplicationVersion>2026121300</ApplicationVersion>
 
     <AcceptAndroidSDKLicenses>true</AcceptAndroidSDKLicenses>
 
@@ -101,5 +101,27 @@
 
   <!-- Firma compartida por todas las apps sOCratic (constitucion Mobile 2). -->
   <Import Project="..\..\Shared\signing.props" />
+
+	<!-- R8 reduce y ofusca el DEX (aviso de Play del 2026-12-10: >10 MB sin optimizar). Las clases
+	     puente de .NET (crc64...) se conservan solas; lo que haga falta por reflexion va en
+	     Platforms\Android\proguard.cfg. -->
+	<PropertyGroup Condition="'$(Configuration)' == 'Release' and $([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<AndroidLinkTool>r8</AndroidLinkTool>
+	</PropertyGroup>
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<ProguardConfiguration Include="Platforms\Android\proguard.cfg" />
+	</ItemGroup>
+
+	<!-- .NET pone «keep» a todas las clases Java con vinculacion en C#, aunque el codigo .NET no las use.
+	     Tink (com.google.crypto.tink) y androidx.constraintlayout.core solo los usa Java por dentro,
+	     y R8 ya conserva lo que se usa de verdad siguiendo las llamadas: se quita de la lista para que
+	     el DEX baje de 10 MB (aviso de Play del 2026-12-10). -->
+	<Target Name="SocQuitarKeepTink" BeforeTargets="_CompileToDalvik" Condition="'$(AndroidLinkTool)' == 'r8' and '$(_ProguardProjectConfiguration)' != '' and Exists('$(_ProguardProjectConfiguration)')">
+		<PropertyGroup>
+			<_SocProguard>$([System.IO.File]::ReadAllText('$(_ProguardProjectConfiguration)'))</_SocProguard>
+			<_SocProguard>$([System.Text.RegularExpressions.Regex]::Replace('$(_SocProguard)', '-keep(classmembers)? class (com\.google\.crypto\.tink|androidx\.constraintlayout\.core)[^\r\n{]*(\{[^}]*\})?\r?\n', ''))</_SocProguard>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(_ProguardProjectConfiguration)" Lines="$([MSBuild]::Escape('$(_SocProguard)'))" Overwrite="true" />
+	</Target>
 
 </Project>
